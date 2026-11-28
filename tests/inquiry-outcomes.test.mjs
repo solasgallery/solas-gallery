@@ -96,10 +96,43 @@ test('trade: no form on /trade, apply and faq 301 to it, old trade source reject
 });
 
 test('rendered forms are method=post', async () => {
-  for (const path of ['/portraits', '/begin', '/capture']) {
+  for (const path of ['/portraits', '/begin', '/capture', '/portrait-info', '/art-info']) {
     const html = await (await fetch(`http://127.0.0.1:${PORT}${path}`)).text();
     const forms = html.match(/<form\b[^>]*>/g) || [];
     assert.ok(forms.length > 0, `${path} has a form`);
     for (const f of forms) assert.match(f, /method="post"/, `${path}: ${f}`);
   }
 });
+
+// Warm-lead landing pages (2026-11-28): list 51, mobile required, fixed question labels, tag on the contact.
+const landingLead = { name: 'AUDIT', email: 'audit@example.com', phone: '254 555 0100', message: 'Note <b>', hp: '' };
+for (const [source, path, details, labels] of [
+  ['portrait / landing', '/portrait-info', { people: '4', when: 'Spring' }, ['How many people will be in the portrait?', 'When are you thinking?']],
+  ['art design / landing', '/art-info', { room: 'Living room', workFrom: 'A quilt' }, ['Which room or space is it for?', 'Do you have a photo, an heirloom, or an idea you&#39;d like us to work from?']],
+]) {
+  test(`landing ${source}: list 51, SOURCE_PAGE tag, every field to Cherie`, async () => {
+    mode = {}; calls = [];
+    const r = await post({ ...landingLead, source, details: { ...details, injected: 'x' } });
+    assert.equal(r.status, 200);
+    const contact = calls.find((c) => c.kind === 'contacts').body;
+    assert.deepEqual(contact.listIds, [51]);
+    assert.equal(contact.attributes.SOURCE_PAGE, source);
+    assert.equal(contact.attributes.FIRSTNAME, 'AUDIT');
+    assert.ok(!('LASTNAME' in contact.attributes));
+    const smtp = calls.find((c) => c.kind === 'smtp').body;
+    assert.equal(smtp.to[0].email, 'cherie@solasgallery.com');
+    assert.match(smtp.subject, new RegExp(source));
+    for (const l of labels) assert.ok(smtp.htmlContent.includes(l), l);
+    for (const v of Object.values(details)) assert.ok(smtp.htmlContent.includes(v), v);
+    assert.ok(smtp.htmlContent.includes('Anything you&#39;d like us to know?'));
+    assert.ok(smtp.htmlContent.includes('Note &lt;b&gt;'));
+    assert.ok(smtp.htmlContent.includes(path));
+    assert.ok(!smtp.htmlContent.includes('injected'));
+  });
+  test(`landing ${source}: mobile required`, async () => {
+    calls = [];
+    const r = await post({ ...landingLead, phone: '', source, details });
+    assert.equal(r.status, 400);
+    assert.equal(calls.length, 0);
+  });
+}

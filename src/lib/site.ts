@@ -93,3 +93,9 @@ export const indexableRoutes = [
   { path: '/trade', priority: 0.6, changeFrequency: 'monthly' as const },
   { path: '/privacy', priority: 0.3, changeFrequency: 'yearly' as const },
 ]
+
+/**
+ * Warm-lead pages staff text to visitors (and the counter QR code). They show only the logo,
+ * the page copy and one form: Nav and Footer render nothing on these paths.
+ */
+export const BARE_PATHS = ['/portrait-info', '/art-info']
