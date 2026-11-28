@@ -2,6 +2,7 @@ import type { Metadata } from 'next'
 import Script from 'next/script'
 import Nav from '@/components/Nav'
 import Footer from '@/components/Footer'
+import HideOnBarePaths from '@/components/HideOnBarePaths'
 import { GtmNoscript, Tracking } from '@/components/Tracking'
 import { SITE } from '@/lib/site'
 import { DATE_REVALIDATE_SECONDS, sittingsLine, upcomingSittings } from '@/lib/dates'
@@ -136,7 +137,9 @@ j=d.createElement(s),dl=l!='dataLayer'?'&l='+l:'';j.async=true;j.src=
         <div className="solas-site">
           <Nav announce={announce} />
           <main>{children}</main>
-          <Footer />
+          <HideOnBarePaths>
+            <Footer />
+          </HideOnBarePaths>
         </div>
         <script
           type="application/ld+json"

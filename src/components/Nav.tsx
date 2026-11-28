@@ -3,7 +3,7 @@
 import { useState } from 'react'
 import Link from 'next/link'
 import { usePathname } from 'next/navigation'
-import { primaryNav } from '@/lib/site'
+import { BARE_PATHS, primaryNav } from '@/lib/site'
 
 // /real-portrait is a limited campaign page with no dates and no booking CTA
 // (2026-11-18): hide the dated announcement bar and the booking button there.
@@ -35,6 +35,8 @@ export default function Nav({ announce }: { announce: string | null }) {
   const [menuOpen, setMenuOpen] = useState(false)
   const pathname = usePathname()
   const showBooking = !CAMPAIGN_PATHS.includes(pathname ?? '') && announce !== null
+  // Warm-lead pages carry their own logo and no menu.
+  if (BARE_PATHS.includes(pathname ?? '')) return null
 
   return (
     <>

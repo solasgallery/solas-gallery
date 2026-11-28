@@ -17,7 +17,33 @@ const SOURCE_LISTS: Record<string, number> = {
   'Portrait design consult': BREVO_LIST_ID,
   'Begin': BREVO_LIST_ID,
   'in-person-qr': BREVO_LIST_ID,
+  // Warm-lead landing pages (staff text the link; the counter QR code opens the same page).
+  'portrait / landing': BREVO_LIST_ID,
+  'art design / landing': BREVO_LIST_ID,
 }
+
+// Landing pages: the source is the Inquiry Log tag. The extra questions are fixed here, server-side:
+// the client sends only answers under these keys, so it cannot add or rename fields in the email.
+// These forms require a mobile number, and the tag is stored on the Brevo contact as SOURCE_PAGE
+// (an existing text attribute). The extra answers have no matching Brevo attributes, so they
+// travel in the notification email only.
+const LANDING: Record<string, { page: string; questions: [key: string, label: string][] }> = {
+  'portrait / landing': {
+    page: 'solasgallery.com/portrait-info',
+    questions: [
+      ['people', 'How many people will be in the portrait?'],
+      ['when', 'When are you thinking?'],
+    ],
+  },
+  'art design / landing': {
+    page: 'solasgallery.com/art-info',
+    questions: [
+      ['room', 'Which room or space is it for?'],
+      ['workFrom', "Do you have a photo, an heirloom, or an idea you'd like us to work from?"],
+    ],
+  },
+}
+const MAX_ANSWER = 500
 
 const MAX = { name: 100, email: 254, phone: 40, message: 6000, body: 20000 }
 const EMAIL_RE = /^[A-Za-z0-9._%+'-]+@[A-Za-z0-9](?:[A-Za-z0-9-]*[A-Za-z0-9])?(?:\.[A-Za-z0-9](?:[A-Za-z0-9-]*[A-Za-z0-9])?)+$/
@@ -148,11 +174,37 @@ export async function POST(request: NextRequest) {
     const targetList = SOURCE_LISTS[sourceText]
     if (!targetList) return bad('Unknown form.')
 
+    // Landing pages: mobile is required, and the extra answers are read only for that page's keys.
+    const landing = LANDING[sourceText]
+    const answers: [label: string, value: string][] = []
+    if (landing) {
+      if (!phoneText) return bad('Please enter your mobile number.')
+      const details = body.details
+      if (details !== undefined && (details === null || typeof details !== 'object' || Array.isArray(details))) {
+        return bad('Invalid request.')
+      }
+      const given = (details || {}) as Record<string, unknown>
+      for (const [key, label] of landing.questions) {
+        const v = given[key]
+        if (v !== undefined && v !== null && typeof v !== 'string') return bad('Invalid request.')
+        const text = ((v as string) || '').trim()
+        if (text.length > MAX_ANSWER) return bad('One of the fields is too long.')
+        if (/[\r\n]/.test(text)) return bad('Invalid characters.')
+        answers.push([label, text])
+      }
+    }
+
     // 1. Create/update contact in Brevo (201 created, 204 updated)
     const attributes: Record<string, string> = {
       FIRSTNAME: nameText.split(' ')[0],
       LASTNAME: nameText.split(' ').slice(1).join(' ') || '',
       SMS: phoneText,
+    }
+    if (landing) {
+      // These forms ask for a first name only: keep it whole, and never blank an existing last name.
+      attributes.FIRSTNAME = nameText
+      delete attributes.LASTNAME
+      attributes.SOURCE_PAGE = sourceText
     }
     // A failed (or thrown) contact save must not stop the lead email: the email is the record that matters.
     let contactOk = IS_PREVIEW
@@ -188,6 +240,18 @@ export async function POST(request: NextRequest) {
     const safePhone = escapeHtml(phoneText)
     const safeSource = escapeHtml(sourceText)
     const safeMessage = escapeHtml(messageText).replace(/\r?\n/g, '<br>')
+    const row = (label: string, valueHtml: string) => `<tr>
+                <td style="padding: 8px 0; color: #999; font-size: 12px; text-transform: uppercase; letter-spacing: 1px; vertical-align: top;">${escapeHtml(label)}</td>
+                <td style="padding: 8px 0; color: #1C1C1A;">${valueHtml}</td>
+              </tr>`
+    // Landing pages list every field, answered or not, so Cherie sees the whole form.
+    const landingRows = landing
+      ? [
+          ...answers.map(([label, value]) => row(label, escapeHtml(value) || '—')),
+          row("Anything you'd like us to know?", safeMessage || '—'),
+          row('Page', escapeHtml(landing.page)),
+        ].join('')
+      : ''
 
     const emailRes = await fetch(`${BREVO_API_BASE}/v3/smtp/email`, {
       method: 'POST',
@@ -205,7 +269,7 @@ export async function POST(request: NextRequest) {
             <h2 style="font-size: 24px; color: #1C1C1A; margin-bottom: 24px;">New Website Inquiry</h2>
             <table style="width: 100%; border-collapse: collapse;">
               <tr>
-                <td style="padding: 8px 0; color: #999; font-size: 12px; text-transform: uppercase; letter-spacing: 1px;">Name</td>
+                <td style="padding: 8px 0; color: #999; font-size: 12px; text-transform: uppercase; letter-spacing: 1px;">${landing ? 'First name' : 'Name'}</td>
                 <td style="padding: 8px 0; color: #1C1C1A;">${safeName}</td>
               </tr>
               <tr>
@@ -213,14 +277,15 @@ export async function POST(request: NextRequest) {
                 <td style="padding: 8px 0; color: #1C1C1A;"><a href="mailto:${safeEmail}">${safeEmail}</a></td>
               </tr>
               ${phoneText ? `<tr>
-                <td style="padding: 8px 0; color: #999; font-size: 12px; text-transform: uppercase; letter-spacing: 1px;">Phone</td>
+                <td style="padding: 8px 0; color: #999; font-size: 12px; text-transform: uppercase; letter-spacing: 1px;">${landing ? 'Mobile' : 'Phone'}</td>
                 <td style="padding: 8px 0; color: #1C1C1A;"><a href="tel:${safePhone}">${safePhone}</a></td>
               </tr>` : ''}
               <tr>
-                <td style="padding: 8px 0; color: #999; font-size: 12px; text-transform: uppercase; letter-spacing: 1px;">Source</td>
+                <td style="padding: 8px 0; color: #999; font-size: 12px; text-transform: uppercase; letter-spacing: 1px;">${landing ? 'Tag' : 'Source'}</td>
                 <td style="padding: 8px 0; color: #1C1C1A;">${safeSource}</td>
               </tr>
-              ${messageText ? `<tr>
+              ${landingRows}
+              ${!landing && messageText ? `<tr>
                 <td style="padding: 8px 0; color: #999; font-size: 12px; text-transform: uppercase; letter-spacing: 1px; vertical-align: top;">Message</td>
                 <td style="padding: 8px 0; color: #1C1C1A;">${safeMessage}</td>
               </tr>` : ''}
